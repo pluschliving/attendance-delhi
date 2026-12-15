@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Attendance System</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            margin: 0;
+            padding: 20px;
+            background-color: #f8f9fa;
+        }
+        .container {
+            max-width: 400px;
+            margin: auto;
+            background: #ffffff;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0px 0px 10px 0px #0000001a;
+        }
+        input, button {
+            width: 90%;
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            font-size: 18px;
+        }
+        video {
+            width: 90%;
+            border-radius: 10px;
+        }
+        .spinner {
+            display: none;
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin: auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        button {
+          font-size: 18px;
+          padding: 12px 20px;
+          cursor: pointer;
+          border: none;
+          border-radius: 5px;
+          background-color: #007bff;
+          color: white;
+        }
+        button:hover {
+          background-color: #0056b3;
+        }
+        .button-container {
+            display: flex;
+            justify-content: space-around;
+            margin-bottom: 10px;
+        }
+        .popup {
+            display: none;
+            position: fixed;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            padding: 20px;
+            border: 1px solid #ccc;
+            box-shadow: 0px 0px 10px #aaa;
+            width: 300px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container" id="loginContainer">
+        <h2>Attendance Login</h2>
+        <input type="text" id="userId" placeholder="User ID" required>
+        <input type="password" id="password" placeholder="Password" required>
+        <button onclick="login()">Login</button>
+        <div class="spinner" id="spinner"></div>
+    </div>
+    
+    <div class="container" id="attendanceContainer" style="display:none;">
+        <h2>Attendance</h2>
+        <p id="dateTime"></p>
+        <p id="userName"></p>
+        <p id="location"></p>
+        <video id="video" autoplay></video>
+         <div class="button-container">
+          <button onclick="submitAttendance('Check-In')" style="margin: 20px;">Check In</button>
+          <button onclick="submitAttendance('Check-Out')" style="margin: 20px;">Check Out</button>
+        </div>
+
+        <button onclick="applyForLeave()">Apply for Leave</button>
+        <button onclick="logout()">Logout</button>
+
+        <div id="leavePopup" class="popup">
+          <h3>Apply for Leave</h3>
+          <label>From Date:</label>
+          <input type="date" id="fromDate"><br><br>
+
+          <label>To Date:</label>
+          <input type="date" id="toDate"><br><br>
+
+          <label>Reason:</label>
+          <input type="text" id="reason"><br><br>
+
+          <button onclick="submitLeaveApplication()">Submit</button>
+          <button onclick="closeLeavePopup()">Cancel</button>
+        </div>
+        <div class="spinner" id="submitSpinner"></div>
+    <p><a href="https://www.4bytesolutions.com"><img src="https://4bytesolutions.com/wp-content/uploads/2023/12/cropped-4bsre-removebg-preview-87x87.png" alt="4Byte Solutions" id="logoimg" width="30px"></a>Powered by 4 Byte Solutions</p>
+    </div>
+    
+    <script>
+        // Storage helper functions with cookies as fallback
+        const storageHelper = {
+            // Set data with localStorage and cookie fallback
+            setItem: function(key, value) {
+                try {
+                    localStorage.setItem(key, value);
+                } catch (e) {
+                    // Set a cookie with 1-day expiry as fallback
+                    const date = new Date();
+                    date.setTime(date.getTime() + (24 * 60 * 60 * 1000));
+                    const expires = "expires=" + date.toUTCString();
+                    document.cookie = key + "=" + value + ";" + expires + ";path=/";
+                }
+            },
+            
+            // Get data from localStorage or cookie
+            getItem: function(key) {
+                try {
+                    const localValue = localStorage.getItem(key);
+                    if (localValue !== null) {
+                        return localValue;
+                    }
+                } catch (e) {
+                    // localStorage failed, continue to cookies
+                }
+                
+                // Try to get from cookies
+                const name = key + "=";
+                const decodedCookie = decodeURIComponent(document.cookie);
+                const ca = decodedCookie.split(';');
+                for(let i = 0; i < ca.length; i++) {
+                    let c = ca[i];
+                    while (c.charAt(0) === ' ') {
+                        c = c.substring(1);
+                    }
+                    if (c.indexOf(name) === 0) {
+                        return c.substring(name.length, c.length);
+                    }
+                }
+                return null;
+            },
+            
+            // Remove data from both localStorage and cookies
+            removeItem: function(key) {
+                try {
+                    localStorage.removeItem(key);
+                } catch (e) {
+                    // Continue to cookie removal
+                }
+                
+                // Delete the cookie by setting expiry to past
+                document.cookie = key + "=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
+            },
+            
+            // Clear all localStorage and relevant cookies
+            clear: function() {
+                try {
+                    localStorage.clear();
+                } catch (e) {
+                    // Continue to cookie clearing
+                }
+                
+                // Clear specific cookies we know our app uses
+                this.removeItem("userName");
+            }
+        };
+
+        document.addEventListener("DOMContentLoaded", () => {
+            checkLoginStatus();
+            updateDateTime();
+            setInterval(updateDateTime, 1000);
+        });
+        
+        function checkLoginStatus() {
+            const userName = storageHelper.getItem("userName");
+            if (userName) {
+                showAttendanceForm();
+                requestLocation();
+                startCamera();
+            }
+        }
+
+        function login() {
+            document.getElementById("spinner").style.display = "block";
+            const userId = document.getElementById("userId").value;
+            const password = document.getElementById("password").value;
+            
+            if (!userId || !password) {
+                alert("Please enter both User ID and Password");
+                document.getElementById("spinner").style.display = "none";
+                return;
+            }
+            
+            // Using a timeout to simulate server response for testing
+            // Replace this with your actual google.script.run in production
+            /*setTimeout(function() {
+                // This simulates a successful login for testing purposes
+                const response = { status: "success", userName: userId };
+                
+                document.getElementById("spinner").style.display = "none";
+                if (response.status === "success") {
+                    storageHelper.setItem("userName", response.userName);
+                    showAttendanceForm();
+                    requestLocation();
+                    startCamera();
+                } else {
+                    alert("Invalid Credentials");
+                }
+            }, 1000);*/
+            
+            /* Uncomment this for actual implementation with Google Apps Script*/
+            google.script.run.withSuccessHandler(response => {
+                document.getElementById("spinner").style.display = "none";
+                if (response.status === "success") {
+                    storageHelper.setItem("userName", response.userName);
+                    showAttendanceForm();
+                    requestLocation();
+                    startCamera();
+                } else {
+                    alert("Invalid Credentials");
+                }
+            }).withFailureHandler(error => {
+                document.getElementById("spinner").style.display = "none";
+                alert("Login failed: " + error.message);
+            }).checkLogin(userId, password);
+            
+        }
+
+        function showAttendanceForm() {
+            document.getElementById("loginContainer").style.display = "none";
+            document.getElementById("attendanceContainer").style.display = "block";
+            document.getElementById("userName").innerText = "User: " + storageHelper.getItem("userName");
+        }
+
+        function updateDateTime() {
+            document.getElementById("dateTime").innerText = new Date().toLocaleString();
+        }
+
+        function requestLocation() {
+            if (!navigator.geolocation) {
+                document.getElementById("location").innerText = "Geolocation not supported";
+                return;
+            }
+            
+            navigator.geolocation.getCurrentPosition(
+                position => {
+                    document.getElementById("location").innerText = `Lat: ${position.coords.latitude}, Lng: ${position.coords.longitude}`;
+                },
+                error => {
+                    document.getElementById("location").innerText = "Location access denied";
+                    console.error("Geolocation error:", error);
+                },
+                { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+            );
+        }
+
+        function startCamera() {
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } })
+                .then(stream => {
+                    const video = document.getElementById("video");
+                    video.srcObject = stream;
+                    video.onloadedmetadata = () => {
+                        video.play();
+                    };
+                })
+                .catch(error => {
+                    console.error("Camera error:", error);
+                    alert("Camera access is required for attendance marking.");
+                });
+        }
+
+        function capturePhoto() {
+            let video = document.getElementById("video");
+            if (!video.srcObject) {
+                alert("Camera is not initialized. Please refresh and try again.");
+                return null;
+            }
+            
+            let canvas = document.createElement("canvas");
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            let ctx = canvas.getContext("2d");
+            ctx.drawImage(video, 0, 0);
+            return canvas.toDataURL("image/jpeg", 0.5).split(",")[1];
+        }
+
+        function submitAttendance(checkType) {
+            document.getElementById("submitSpinner").style.display = "block";
+            let location = document.getElementById("location").innerText;
+            let imageData = capturePhoto();
+            
+            if (!imageData) {
+                document.getElementById("submitSpinner").style.display = "none";
+                return;
+            }
+            
+            // Simulate server response for testing
+            /*setTimeout(function() {
+                document.getElementById("submitSpinner").style.display = "none";
+                alert(`${checkType} recorded successfully!`);
+            }, 1000);*/
+            
+            /* Uncomment for actual implementation*/
+            google.script.run.withSuccessHandler(response => {
+                document.getElementById("submitSpinner").style.display = "none";
+                alert(response);
+            }).withFailureHandler(error => {
+                document.getElementById("submitSpinner").style.display = "none";
+                alert("Error: " + error.message);
+            }).submitAttendance(storageHelper.getItem("userName"), checkType, location, imageData);
+        }
+        
+        function logout() {
+            // Stop video stream before logout
+            const video = document.getElementById("video");
+            if (video.srcObject) {
+                const tracks = video.srcObject.getTracks();
+                tracks.forEach(track => track.stop());
+                video.srcObject = null;
+            }
+            
+            storageHelper.clear();
+            document.getElementById("userId").value = "";
+            document.getElementById("password").value = "";
+            document.getElementById("attendanceContainer").style.display = "none";
+            document.getElementById("loginContainer").style.display = "block";
+        }
+        
+        function applyForLeave() {
+            document.getElementById("leavePopup").style.display = "block";
+        }
+
+        function closeLeavePopup() {
+            document.getElementById("leavePopup").style.display = "none";
+        }
+
+        function submitLeaveApplication() {
+            const fromDate = document.getElementById("fromDate").value;
+            const toDate = document.getElementById("toDate").value;
+            const reason = document.getElementById("reason").value;
+
+            if (!fromDate || !toDate || !reason) {
+                alert("Please fill in all fields!");
+                return;
+            }
+
+            document.getElementById("submitSpinner").style.display = "block";
+            google.script.run.withSuccessHandler(function(response) {
+                document.getElementById("submitSpinner").style.display = "none";
+                alert(response);
+                document.getElementById("fromDate").value = "";
+                document.getElementById("toDate").value = "";
+                document.getElementById("reason").value = "";
+                closeLeavePopup();
+            }).withFailureHandler(function(error) {
+                document.getElementById("submitSpinner").style.display = "none";
+                alert("Error: " + error.message);
+            }).submitLeaveApplication(storageHelper.getItem("userName"), fromDate, toDate, reason);
+        }
+    </script>
+</body>
+</html>

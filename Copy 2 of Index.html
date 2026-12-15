@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Attendance System</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            margin: 0;
+            padding: 20px;
+            background-color: #f8f9fa;
+        }
+        .container {
+            max-width: 400px;
+            margin: auto;
+            background: #ffffff;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0px 0px 10px 0px #0000001a;
+        }
+        input, button {
+            width: 90%;
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            font-size: 18px;
+        }
+        video {
+            width: 90%;
+            border-radius: 10px;
+        }
+        .spinner {
+            display: none;
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin: auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        button {
+          font-size: 18px;
+          padding: 12px 20px;
+          //margin: 10px;
+          cursor: pointer;
+          border: none;
+          border-radius: 5px;
+          background-color: #007bff;
+          color: white;
+        }
+        button:hover {
+          background-color: #0056b3;
+        }
+        .button-container {
+            display: flex;
+            justify-content: space-around;
+            margin-bottom: 10px;
+        }
+        .popup {
+            display: none;
+            position: fixed;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            padding: 20px;
+            border: 1px solid #ccc;
+            box-shadow: 0px 0px 10px #aaa;
+            width: 300px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container" id="loginContainer">
+        <h2>Attendance Login</h2>
+        <input type="text" id="userId" placeholder="User ID" required>
+        <input type="password" id="password" placeholder="Password" required>
+        <button onclick="login()">Login</button>
+        <div class="spinner" id="spinner"></div>
+    </div>
+    
+    <div class="container" id="attendanceContainer" style="display:none;">
+        <h2>Attendance</h2>
+        <p id="dateTime"></p>
+        <p id="userName"></p>
+        <p id="location"></p>
+        <video id="video" autoplay></video>
+         <div class="button-container">
+          <button onclick="submitAttendance('Check-In')" style="margin: 20px;">Check In</button>
+          <button onclick="submitAttendance('Check-Out')" style="margin: 20px;">Check Out</button>
+        </div>
+
+        <button onclick="applyForLeave()">Apply for Leave</button>
+        <button onclick="logout()">Logout</button>
+
+        <div id="leavePopup" class="popup">
+          <h3>Apply for Leave</h3>
+          <label>From Date:</label>
+          <input type="date" id="fromDate"><br><br>
+
+          <label>To Date:</label>
+          <input type="date" id="toDate"><br><br>
+
+          <label>Reason:</label>
+          <input type="text" id="reason"><br><br>
+
+          <button onclick="submitLeaveApplication()">Submit</button>
+          <button onclick="closeLeavePopup()">Cancel</button>
+        </div>
+        <div class="spinner" id="submitSpinner"></div>
+    <p><a href="https://www.4bytesolutions.com"><img src="https://4bytesolutions.com/wp-content/uploads/2023/12/cropped-4bsre-removebg-preview-87x87.png" alt="4Byte Solutions" id="logoimg" width="30px"></a>Powered by 4 Byte Solutions</p>
+    </div>
+    
+    <script>
+        document.addEventListener("DOMContentLoaded", () => {
+            if (localStorage.getItem("userName")) {
+                showAttendanceForm();
+            }
+            updateDateTime();
+            setInterval(updateDateTime, 1000);
+            requestLocation();
+            startCamera();
+        });
+
+        function login() {
+            document.getElementById("spinner").style.display = "block";
+            google.script.run.withSuccessHandler(response => {
+                document.getElementById("spinner").style.display = "none";
+                if (response.status === "success") {
+                    localStorage.setItem("userName", response.userName);
+                    showAttendanceForm();
+                } else {
+                    alert("Invalid Credentials");
+                }
+            }).checkLogin(document.getElementById("userId").value, document.getElementById("password").value);
+        }
+
+        function showAttendanceForm() {
+            document.getElementById("loginContainer").style.display = "none";
+            document.getElementById("attendanceContainer").style.display = "block";
+            document.getElementById("userName").innerText = "User: " + localStorage.getItem("userName");
+        }
+
+        function updateDateTime() {
+            document.getElementById("dateTime").innerText = new Date().toLocaleString();
+        }
+
+        function requestLocation() {
+            if (!navigator.geolocation) {
+                alert("Geolocation is not supported by your browser.");
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(
+                position => {
+                    document.getElementById("location").innerText = `Lat: ${position.coords.latitude}, Lng: ${position.coords.longitude}`;
+                },
+                () => {
+                    alert("Please enable GPS to use this feature.");
+                }
+            );
+        }
+
+        function startCamera() {
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } })
+                .then(stream => {
+                    document.getElementById("video").srcObject = stream;
+                })
+                .catch(() => {
+                    alert("Camera access is required for attendance marking.");
+                });
+        }
+
+        function capturePhoto() {
+            let video = document.getElementById("video");
+            let canvas = document.createElement("canvas");
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            let ctx = canvas.getContext("2d");
+            ctx.drawImage(video, 0, 0);
+            return canvas.toDataURL("image/jpeg", 0.5).split(",")[1];
+        }
+
+        function submitAttendance(checkType) {
+            document.getElementById("submitSpinner").style.display = "block";
+            let location = document.getElementById("location").innerText;
+            let imageData = capturePhoto();
+            google.script.run.withSuccessHandler(response => {
+                document.getElementById("submitSpinner").style.display = "none";
+                alert(response);
+            }).submitAttendance(localStorage.getItem("userName"), checkType, location, imageData);
+        }
+        function logout() {
+            localStorage.clear();
+            //location.reload();
+            document.getElementById("userId").value="";
+            document.getElementById("password").value="";
+            document.getElementById("attendanceContainer").style.display = "none";
+            document.getElementById("loginContainer").style.display = "block";
+        }
+        function applyForLeave() {
+          document.getElementById("leavePopup").style.display = "block";
+        }
+
+        function closeLeavePopup() {
+          document.getElementById("leavePopup").style.display = "none";
+        }
+
+        function submitLeaveApplication() {
+          document.getElementById("submitSpinner").style.display = "block";
+          var userName = localStorage.getItem("userName");
+          var fromDate = document.getElementById("fromDate").value;
+          var toDate = document.getElementById("toDate").value;
+          var reason = document.getElementById("reason").value;
+
+          if (!fromDate || !toDate || !reason) {
+            alert("Please fill in all fields!");
+            return;
+          }
+
+          google.script.run.withSuccessHandler(function(response) {
+            document.getElementById("submitSpinner").style.display = "none";
+            alert(response);
+            fromDate = document.getElementById("fromDate").value="";
+            toDate = document.getElementById("toDate").value="";
+            reason = document.getElementById("reason").value="";
+            closeLeavePopup();
+          }).submitLeaveApplication(userName, fromDate, toDate, reason);
+        }
+    </script>
+</body>
+</html>
